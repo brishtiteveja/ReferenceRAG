@@ -31,6 +31,14 @@ import os
 from pathlib import Path
 from datetime import datetime
 
+# MLflow imports
+try:
+    import mlflow
+    MLFLOW_AVAILABLE = True
+except ImportError:
+    MLFLOW_AVAILABLE = False
+    mlflow = None
+
 
 @dataclass
 class ModelResult:
@@ -342,6 +350,11 @@ def main():
     parser.add_argument("--skip_refrag_v1", action="store_true", help="Skip REFRAG v1 evaluation")
     parser.add_argument("--skip_refrag_v2", action="store_true", help="Skip REFRAG v2 evaluation")
 
+    # MLflow tracking
+    parser.add_argument("--use-mlflow", action="store_true", help="Enable MLflow tracking")
+    parser.add_argument("--experiment", type=str, default="Comparison", help="MLflow experiment name")
+    parser.add_argument("--run-name", type=str, default=None, help="MLflow run name")
+
     args = parser.parse_args()
 
     # Load test data
@@ -537,6 +550,81 @@ def main():
         json.dump(full_results, f, indent=2)
 
     print(f"\n📊 Detailed results saved to {args.output}")
+
+    # MLflow tracking
+    if getattr(args, 'use_mlflow', False) and MLFLOW_AVAILABLE:
+        run_name = getattr(args, 'run_name', None) or f"comparison_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        experiment_name = getattr(args, 'experiment', 'Comparison')
+
+        mlflow.set_tracking_uri("mlruns")
+        mlflow.set_experiment(experiment_name)
+
+        with mlflow.start_run(run_name=run_name):
+            # Log configuration parameters
+            mlflow.log_param("test_json", args.test_json)
+            mlflow.log_param("max_samples", args.max_samples)
+            mlflow.log_param("topk", args.topk)
+            mlflow.log_param("models_evaluated", ",".join(models_to_run))
+
+            # Log RAG params
+            if "RAG" in models_to_run:
+                mlflow.log_param("rag.decoder", args.dec)
+                mlflow.log_param("rag.index_dir", args.rag_index)
+
+            # Log REFRAG v1 params
+            if "REFRAG_v1" in models_to_run:
+                mlflow.log_param("refrag_v1.encoder", args.enc)
+                mlflow.log_param("refrag_v1.decoder", args.dec)
+                mlflow.log_param("refrag_v1.k", args.k)
+                mlflow.log_param("refrag_v1.p", args.p)
+                mlflow.log_param("refrag_v1.load_dir", args.refrag_load)
+
+            # Log REFRAG v2 params
+            if "REFRAG_v2" in models_to_run:
+                mlflow.log_param("refrag_v2.encoder", args.v2_encoder)
+                mlflow.log_param("refrag_v2.decoder", args.v2_decoder)
+                mlflow.log_param("refrag_v2.k", args.v2_k)
+                mlflow.log_param("refrag_v2.expand_fraction", args.v2_expand_fraction)
+                mlflow.log_param("refrag_v2.load_dir", args.refrag_v2_load)
+
+            # Log metrics for each model
+            for model_name in models_to_run:
+                s = stats[model_name]
+                model_key = model_name.lower().replace("_", "")
+                mlflow.log_metric(f"{model_key}_accuracy", s.accuracy)
+                mlflow.log_metric(f"{model_key}_avg_ttft_ms", s.avg_ttft_ms)
+                mlflow.log_metric(f"{model_key}_avg_throughput", s.avg_throughput)
+                mlflow.log_metric(f"{model_key}_avg_time_sec", s.avg_time_sec)
+
+            # Log comparison metrics (relative to RAG baseline)
+            if "RAG" in models_to_run:
+                rag_stats = stats["RAG"]
+                for model_name in models_to_run:
+                    if model_name != "RAG":
+                        model_stats = stats[model_name]
+                        model_key = model_name.lower().replace("_", "")
+
+                        # Accuracy delta
+                        acc_delta = model_stats.accuracy - rag_stats.accuracy
+                        mlflow.log_metric(f"{model_key}_vs_rag_accuracy_delta", acc_delta)
+
+                        # TTFT speedup
+                        if model_stats.avg_ttft_ms > 0:
+                            ttft_speedup = rag_stats.avg_ttft_ms / model_stats.avg_ttft_ms
+                            mlflow.log_metric(f"{model_key}_vs_rag_ttft_speedup", ttft_speedup)
+
+                        # Throughput ratio
+                        if rag_stats.avg_throughput > 0:
+                            throughput_ratio = model_stats.avg_throughput / rag_stats.avg_throughput
+                            mlflow.log_metric(f"{model_key}_vs_rag_throughput_ratio", throughput_ratio)
+
+            # Log artifact
+            mlflow.log_artifact(args.output)
+
+            print(f"📈 MLflow run logged: {run_name} (experiment: {experiment_name})")
+
+    elif getattr(args, 'use_mlflow', False) and not MLFLOW_AVAILABLE:
+        print("⚠️  MLflow tracking requested but mlflow not installed")
 
     # Return exit code based on whether REFRAG v2 beats v1
     if "REFRAG_v2" in models_to_run and "REFRAG_v1" in models_to_run:

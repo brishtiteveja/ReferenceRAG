@@ -1,5 +1,6 @@
 # Exclude dir
 runs
+mlruns
 data/bnwiki
 
 # Byte-compiled / optimized / DLL files

@@ -244,6 +244,70 @@ def get_run_url(run_id: str, port: int = 5000):
 
 
 # ============================================================================
+# Checkpoint Discovery
+# ============================================================================
+
+def discover_checkpoints(model_type: str = None) -> List[Dict]:
+    """Discover trained checkpoints in runs/ directory.
+
+    Args:
+        model_type: Optional filter - 'refrag_v1', 'refrag_v2', or None for all
+
+    Returns:
+        List of checkpoint info dicts with path, name, type, and metadata
+    """
+    checkpoints = []
+
+    if not RUNS_DIR.exists():
+        return checkpoints
+
+    for path in sorted(RUNS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not path.is_dir():
+            continue
+
+        # Skip non-checkpoint directories
+        if path.name in ['rag_index', 'index', 'multieval', 'logs']:
+            continue
+
+        # Check for checkpoint files
+        has_encoder = (path / "encoder.pt").exists()
+        has_projector = (path / "projector.pt").exists()
+        has_policy = (path / "policy.pt").exists()
+
+        if has_encoder or has_projector:
+            # Determine type from directory name
+            if "v2" in path.name.lower():
+                ckpt_type = "refrag_v2"
+            else:
+                ckpt_type = "refrag_v1"
+
+            # Get modification time
+            mtime = datetime.fromtimestamp(path.stat().st_mtime)
+
+            checkpoints.append({
+                "path": str(path),
+                "name": path.name,
+                "type": ckpt_type,
+                "has_encoder": has_encoder,
+                "has_projector": has_projector,
+                "has_policy": has_policy,
+                "modified": mtime.strftime("%Y-%m-%d %H:%M"),
+            })
+
+    if model_type:
+        checkpoints = [c for c in checkpoints if c["type"] == model_type]
+
+    return checkpoints
+
+
+def get_checkpoint_display_name(checkpoint: Dict) -> str:
+    """Get a display name for a checkpoint."""
+    name = checkpoint["name"]
+    policy_indicator = " [+policy]" if checkpoint.get("has_policy") else ""
+    return f"{name}{policy_indicator}"
+
+
+# ============================================================================
 # UI Components
 # ============================================================================
 
@@ -254,7 +318,7 @@ def render_sidebar():
 
     page = st.sidebar.radio(
         "Navigation",
-        ["🏠 Dashboard", "🚀 Launch Experiment", "📊 MLflow Results", "📜 Run History", "⚙️ Settings"]
+        ["🏠 Dashboard", "🚀 Launch Experiment", "⚖️ Compare Models", "📊 MLflow Results", "📜 Run History", "⚙️ Settings"]
     )
 
     st.sidebar.markdown("---")
@@ -844,6 +908,164 @@ def render_refrag_v2_eval_form():
         st.code(" ".join(cmd))
 
 
+def render_compare_models():
+    """Render model comparison page."""
+    st.title("⚖️ Compare Models")
+
+    st.markdown("""
+    Compare RAG, REFRAG v1, and REFRAG v2 models on the same test set.
+    This runs `eval/evaluate_comparison.py` and logs results to MLflow.
+    """)
+
+    st.markdown("---")
+
+    # Model selection
+    st.subheader("Select Models to Compare")
+
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        use_rag = st.checkbox("RAG Baseline", value=True)
+    with col2:
+        use_refrag_v1 = st.checkbox("REFRAG v1", value=True)
+    with col3:
+        use_refrag_v2 = st.checkbox("REFRAG v2", value=False)
+
+    st.markdown("---")
+
+    # Checkpoint selection
+    st.subheader("Checkpoint Selection")
+
+    # REFRAG v1 checkpoint
+    v1_checkpoints = discover_checkpoints("refrag_v1")
+    v1_checkpoint_path = ""
+    if use_refrag_v1:
+        if v1_checkpoints:
+            v1_options = [get_checkpoint_display_name(c) for c in v1_checkpoints]
+            selected_v1_idx = st.selectbox("REFRAG v1 Checkpoint", range(len(v1_options)),
+                                           format_func=lambda i: v1_options[i], key="v1_ckpt")
+            v1_checkpoint_path = v1_checkpoints[selected_v1_idx]["path"]
+            st.caption(f"Path: {v1_checkpoint_path}")
+        else:
+            st.warning("No REFRAG v1 checkpoints found. Train one first!")
+            v1_checkpoint_path = st.text_input("Or enter path manually", value="runs/policy_aligned")
+
+    # REFRAG v2 checkpoint
+    v2_checkpoints = discover_checkpoints("refrag_v2")
+    v2_checkpoint_path = ""
+    if use_refrag_v2:
+        if v2_checkpoints:
+            v2_options = [get_checkpoint_display_name(c) for c in v2_checkpoints]
+            selected_v2_idx = st.selectbox("REFRAG v2 Checkpoint", range(len(v2_options)),
+                                           format_func=lambda i: v2_options[i], key="v2_ckpt")
+            v2_checkpoint_path = v2_checkpoints[selected_v2_idx]["path"]
+            st.caption(f"Path: {v2_checkpoint_path}")
+        else:
+            st.warning("No REFRAG v2 checkpoints found. Train one first!")
+            v2_checkpoint_path = st.text_input("Or enter v2 path manually", value="runs/refrag_v2_cpt")
+
+    st.markdown("---")
+
+    # Parameters
+    st.subheader("Evaluation Parameters")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        test_json = st.text_input("Test Data (JSONL)", value="data/rag_eval_test.jsonl")
+        max_samples = st.number_input("Max Samples", value=100, min_value=1, max_value=1000)
+        topk = st.number_input("Top-K Passages", value=4, min_value=1, max_value=20)
+
+    with col2:
+        k = st.selectbox("Chunk Size (k)", [8, 16, 32, 64], index=1)
+        p = st.slider("Expansion Fraction (p)", 0.0, 1.0, 0.25, step=0.05)
+        max_new = st.number_input("Max New Tokens", value=64, min_value=16, max_value=256)
+
+    st.markdown("---")
+
+    # Model configuration
+    st.subheader("Model Configuration")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        encoder = st.text_input("Encoder Model", value="roberta-base")
+        decoder = st.text_input("Decoder Model", value="meta-llama/Llama-3.2-3B")
+    with col2:
+        embed_model = st.text_input("Embedding Model", value="BAAI/bge-small-en-v1.5")
+        rag_index = st.text_input("RAG Index Directory", value="runs/rag_index")
+
+    st.markdown("---")
+
+    # MLflow settings
+    st.subheader("MLflow Tracking")
+    col1, col2 = st.columns(2)
+    with col1:
+        use_mlflow = st.checkbox("Enable MLflow Tracking", value=True, key="cmp_mlflow")
+        experiment_name = st.text_input("Experiment Name", value="Comparison", key="cmp_exp")
+    with col2:
+        run_name = st.text_input("Run Name",
+                                 value=f"compare_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                                 key="cmp_run")
+        output_file = st.text_input("Output File",
+                                    value=f"runs/comparison_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
+
+    st.markdown("---")
+
+    # Launch button
+    if st.button("🚀 Run Comparison", type="primary", use_container_width=True):
+        # Validate selections
+        if not any([use_rag, use_refrag_v1, use_refrag_v2]):
+            st.error("Please select at least one model to evaluate!")
+            return
+
+        # Build command
+        cmd = [
+            "python", "eval/evaluate_comparison.py",
+            "--test_json", test_json,
+            "--max_samples", str(max_samples),
+            "--topk", str(topk),
+            "--max_new", str(max_new),
+            "--dec", decoder,
+            "--enc", encoder,
+            "--embed_model", embed_model,
+            "--k", str(k),
+            "--p", str(p),
+            "--rag_index", rag_index,
+            "--output", output_file,
+        ]
+
+        # Skip flags
+        if not use_rag:
+            cmd.append("--skip_rag")
+        if not use_refrag_v1:
+            cmd.append("--skip_refrag_v1")
+        if not use_refrag_v2:
+            cmd.append("--skip_refrag_v2")
+
+        # Checkpoint paths
+        if use_refrag_v1 and v1_checkpoint_path:
+            cmd.extend(["--refrag_load", v1_checkpoint_path])
+        if use_refrag_v2 and v2_checkpoint_path:
+            cmd.extend(["--refrag_v2_load", v2_checkpoint_path])
+
+        # MLflow
+        if use_mlflow:
+            cmd.extend([
+                "--use-mlflow",
+                "--experiment", experiment_name,
+                "--run-name", run_name
+            ])
+
+        launch_experiment(cmd, run_name)
+        st.success(f"✅ Launched comparison: {run_name}")
+        st.code(" ".join(cmd))
+
+        st.info("""
+        **Next steps:**
+        - Check Run History for live logs
+        - View results in MLflow after completion
+        - Results will be saved to: """ + output_file)
+
+
 def render_mlflow_results():
     """Render MLflow results page."""
     st.title("📊 MLflow Results")
@@ -1034,6 +1256,8 @@ def main():
         render_dashboard()
     elif page == "🚀 Launch Experiment":
         render_launch_experiment()
+    elif page == "⚖️ Compare Models":
+        render_compare_models()
     elif page == "📊 MLflow Results":
         render_mlflow_results()
     elif page == "📜 Run History":
