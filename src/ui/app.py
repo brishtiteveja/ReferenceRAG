@@ -235,12 +235,12 @@ def get_runs(experiment_id: str, max_results: int = 50):
 
 def get_mlflow_ui_url(port: int = 5000):
     """Get MLflow UI URL."""
-    return f"http://localhost:{port}"
+    return f"http://127.0.0.1:{port}"
 
 
 def get_run_url(run_id: str, port: int = 5000):
     """Get URL for a specific run."""
-    return f"http://localhost:{port}/#/experiments/0/runs/{run_id}"
+    return f"http://127.0.0.1:{port}/#/experiments/0/runs/{run_id}"
 
 
 # ============================================================================
@@ -1220,10 +1220,10 @@ def render_settings():
         if st.button("🚀 Start MLflow Server", use_container_width=True):
             cmd = ["mlflow", "ui", "--backend-store-uri", mlflow_uri, "--port", str(mlflow_port)]
             subprocess.Popen(cmd, cwd=str(PROJECT_ROOT))
-            st.success(f"MLflow UI started at http://localhost:{mlflow_port}")
+            st.success(f"MLflow UI started at http://127.0.0.1:{mlflow_port}")
 
     with col2:
-        mlflow_url = f"http://localhost:{mlflow_port}"
+        mlflow_url = f"http://127.0.0.1:{mlflow_port}"
         st.markdown(f"[🔗 Open MLflow UI]({mlflow_url})")
 
     st.markdown("---")

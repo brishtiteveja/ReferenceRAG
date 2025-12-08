@@ -13,30 +13,41 @@ default:
 
 # Install all dependencies
 install:
-    pip install torch transformers accelerate
-    pip install faiss-cpu qdrant-client sentence-transformers
-    pip install mlflow streamlit
-    pip install numpy tqdm
+    uv pip installtorch transformers accelerate
+    uv pip installfaiss-cpu qdrant-client sentence-transformers
+    uv pip installmlflow streamlit
+    uv pip installnumpy tqdm
 
 # Install development dependencies
 install-dev: install
-    pip install pytest black isort mypy
+    uv pip installpytest black isort mypy
 
 # ============================================================================
 # UI Commands
 # ============================================================================
 
-# Run the Streamlit experiment manager UI
-ui:
+# Kill all UI processes (streamlit, mlflow)
+kill-ui:
+    @echo "Stopping all UI processes..."
+    -pkill -9 -f "streamlit run" || true
+    -pkill -9 -f "mlflow ui" || true
+    -pkill -9 -f "mlflow server" || true
+    -lsof -ti:5000 | xargs kill -9 2>/dev/null || true
+    -lsof -ti:8501 | xargs kill -9 2>/dev/null || true
+    @sleep 1
+    @echo "Done."
+
+# Run the Streamlit experiment manager UI (kills existing first)
+ui: kill-ui
     streamlit run src/ui/app.py
 
-# Run UI with MLflow server
-ui-full:
+# Run UI with MLflow server (kills existing first)
+ui-full: kill-ui
     ./scripts/run_ui.sh --mlflow
 
-# Start MLflow UI server only
-mlflow-ui:
-    mlflow ui --backend-store-uri mlruns --port 5000
+# Start MLflow UI server only (kills existing first)
+mlflow-ui: kill-ui
+    mlflow ui --backend-store-uri mlruns --host 0.0.0.0 --port 5000
 
 # ============================================================================
 # Index Building

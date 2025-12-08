@@ -64,7 +64,7 @@ if [ "$START_MLFLOW" = true ]; then
     mlflow ui --backend-store-uri mlruns --port "$MLFLOW_PORT" &
     MLFLOW_PID=$!
     echo "MLflow UI started (PID: $MLFLOW_PID)"
-    echo "MLflow UI: http://localhost:$MLFLOW_PORT"
+    echo "MLflow UI: http://127.0.0.1:$MLFLOW_PORT"
     echo ""
 
     # Cleanup on exit
@@ -72,7 +72,7 @@ if [ "$START_MLFLOW" = true ]; then
 fi
 
 echo "Starting Streamlit UI on port $STREAMLIT_PORT..."
-echo "Streamlit UI: http://localhost:$STREAMLIT_PORT"
+echo "Streamlit UI: http://127.0.0.1:$STREAMLIT_PORT"
 echo ""
 
 # Run Streamlit

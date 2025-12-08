@@ -254,7 +254,7 @@ python src/refrag_v2.py train_reconstruction \
 
 # View results
 mlflow ui --backend-store-uri mlruns
-# Open http://localhost:5000
+# Open http://127.0.0.1:5000
 ```
 
 ---

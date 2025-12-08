@@ -33,13 +33,13 @@ mlflow ui --backend-store-uri mlruns
    ```bash
    streamlit run ui/app.py
    ```
-   Opens at http://localhost:8501
+   Opens at http://127.0.0.1:8501
 
 2. **Start MLflow UI** (for viewing detailed results):
    ```bash
    mlflow ui --backend-store-uri mlruns
    ```
-   Opens at http://localhost:5000
+   Opens at http://127.0.0.1:5000
 
 3. **Launch experiments** from the "Launch Experiment" page
 
